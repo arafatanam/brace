@@ -7,7 +7,6 @@ a:focus-visible{outline:2px solid var(--snow);outline-offset:4px;border-radius:8
 h1,h2,h3{font-weight:600;letter-spacing:-.045em;line-height:1.1}
 p{color:var(--grey);text-wrap:balance}
 .brace{height:.96em;width:.2585em;fill:var(--wine);vertical-align:-.18em;overflow:visible}
-.nw{white-space:nowrap}
 
 #field{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:-1;pointer-events:none}
 .logo{position:fixed;left:var(--pad);top:24px;z-index:5;display:block}
@@ -15,7 +14,7 @@ p{color:var(--grey);text-wrap:balance}
 
 /* hero */
 .hero,.contact{min-height:100vh;min-height:100svh;display:grid;place-content:center;justify-items:center;text-align:center;overflow:clip;padding:96px var(--pad) 130px;position:relative}
-h1{font-size:clamp(36px,min(6vw,11vh),92px);max-width:13em;text-wrap:balance}
+h1{font-size:min(8vw,14vh,92px);white-space:nowrap} /* vw only, no minimum: always one line, so the braces stay level */
 .hero p{font-size:clamp(16px,1.4vw,20px);max-width:34em;margin:26px auto 34px}
 .btn{display:inline-flex;align-items:center;min-height:52px;padding:0 28px;border-radius:99px;background:var(--snow);color:var(--black);font-weight:600;font-size:16px;text-decoration:none;transition:background .2s,transform .2s}
 .btn:hover{background:#fff;transform:translateY(-2px)}
