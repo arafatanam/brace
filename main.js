@@ -3,14 +3,13 @@
   const cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), P = (t, a, b) => cl((t - a) / (b - a)), mix = (a, b, u) => a + (b - a) * u;
   const io = x => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2), out = x => 1 - (1 - x) ** 4;
   const still = !root.classList.contains('motion');
-  const hero = $('.hero'), services = $('.services'), pin = $('.pin'), contact = $('.contact'), mail = $('.mail'), logo = $('.logo'), footer = $('footer');
-  const heroText = $('.hero .inner'), contactText = $('.contact .inner');
+  const hero = $('.hero'), services = $('.services'), pin = $('.pin'), contact = $('.contact'), mail = $('.mail'), logo = $('.logo');
   const items = $$('.services article').map(a => ({ a, name: a.querySelector('h2,h3'), text: a.querySelector('p'), w: 0 }));
   const [holdL, holdR] = $$('.hold .brace');
   const LAST = items.length - 1;
 
   await Promise.race([document.fonts.load('600 40px Sora'), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
-  const field = createField($('#field'), still), tabs = createTabs($('.tabs'), still);
+  const field = createField($('#field'), still);
 
   /* ---- pictures the letters light up as, drawn in a 520 x 340 box around (0, 0) ---- */
   const WINE = '#f00', SNOW = '#0f0';
@@ -45,11 +44,56 @@
     },
   ];
 
+  /* ---- the outline of everything readable, so the letters behind keep clear of its exact shape ---- */
+  const words = [], braces = $$('main .brace').map(el => {
+    const symbol = $(el.firstElementChild.getAttribute('href')), v = symbol.viewBox.baseVal;
+    return { el, v, path: new Path2D(symbol.firstElementChild.getAttribute('d')), section: el.closest('section') };
+  });
+  const button = $('.btn'), walk = document.createTreeWalker($('main'), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, el = node.parentElement;
+    if (el === button) continue;
+    for (const m of node.data.matchAll(/\S+/g)) {
+      const range = document.createRange();
+      range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
+      words.push({ el, range, word: m[0], section: el.closest('section'), article: el.closest('article') });
+    }
+  }
+  function outline(band) {                               // band: the gap between the carousel's braces, which clips the names
+    const shown = new Set([hero, services, contact].filter(s => { const r = s.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }));
+    const seen = [];
+    const add = (r, draw, alpha = 1) => { if (alpha && r.width && r.bottom > -40 && r.top < innerHeight + 40) seen.push({ r, draw, alpha }); };
+    const type = (c, r, word, font, size) => {
+      c.font = font; c.lineWidth = 14 + size * 0.12;
+      const m = c.measureText(word), y = r.top + r.height * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+      c.strokeText(word, r.left, y, r.width); c.fillText(word, r.left, y, r.width);  // the width squeezes in the tight letter spacing
+    };
+    for (const w of words) {
+      if (!shown.has(w.section) || (!still && w.article && w.article.style.visibility !== 'visible')) continue;
+      const name = !still && w.article && w.el.tagName !== 'P';
+      add(w.range.getBoundingClientRect(), (c, r) => {
+        if (name && band) { c.beginPath(); c.rect(band.left, 0, band.width, innerHeight); c.clip(); }
+        type(c, r, w.word, w.font, w.size);
+      }, w.el.style.opacity === '' || w.section !== services ? 1 : +w.el.style.opacity);
+    }
+    for (const b of braces) if (shown.has(b.section)) add(b.el.getBoundingClientRect(), (c, r) => {
+      const k = r.height / b.v.height;
+      c.translate(r.left, r.top); c.scale(k, k); c.translate(-b.v.x, -b.v.y);
+      c.lineWidth = 18 / k; c.stroke(b.path); c.fill(b.path);
+    });
+    if (shown.has(hero)) add(button.getBoundingClientRect(), (c, r) => { c.beginPath(); c.roundRect(r.left, r.top, r.width, r.height, r.height / 2); c.fill(); });
+    add(logo.getBoundingClientRect(), (c, r) => type(c, r, '{brace}', '600 28px Sora,system-ui,sans-serif', 28));
+    field.quiet(seen.map(s => `${s.r.left.toFixed(1)},${s.r.top.toFixed(1)},${s.r.width.toFixed(1)},${s.alpha.toFixed(2)}`).join('|'), c => {
+      for (const s of seen) { c.save(); c.globalAlpha = s.alpha; s.draw(c, s.r); c.restore(); }
+    });
+  }
+
   /* ---- layout ---- */
   let W = innerWidth, H = innerHeight;
   const measure = () => {
     W = innerWidth; H = pin.clientHeight || innerHeight;
     items.forEach(i => (i.w = i.name.offsetWidth));
+    words.forEach(w => { const s = getComputedStyle(w.el); w.size = parseFloat(s.fontSize); w.font = `${s.fontWeight} ${s.fontSize} Sora,system-ui,sans-serif`; });
     if (field) field.resize();
   };
   measure();
@@ -95,19 +139,20 @@
 
   /* ---- which tab is active ---- */
   let heading = null, headingUntil = 0;
-  const sections = [hero, services, contact], links = $$('.tabs a');
+  const sections = [hero, services, contact], nav = $('.tabs'), links = $$('.tabs a');
+  let tab = 0;
   $$('a[href^="#"]').forEach(a => a.addEventListener('click', () => {
-    heading = sections.findIndex(s => '#' + s.id === a.hash); headingUntil = performance.now() + 1500; // the bead goes straight there
+    heading = sections.findIndex(s => '#' + s.id === a.hash); headingUntil = performance.now() + 1500; // the pill goes straight there
   }));
   const activeTab = () => {
     if (heading !== null && performance.now() < headingUntil) return heading;
     heading = null;
-    return contact.getBoundingClientRect().top < H / 2 ? 2 : services.getBoundingClientRect().top < H / 2 ? 1 : 0;
+    return contact.getBoundingClientRect().top < innerHeight / 2 ? 2 : services.getBoundingClientRect().top < innerHeight / 2 ? 1 : 0;
   };
 
   let held = 1;
-  function update(now, dt) {
-    const names = still ? services.getBoundingClientRect() : carousel(dt);
+  function update(dt) {
+    const band = still ? null : carousel(dt);
     const c = contact.getBoundingClientRect();
     if (!still) {                                        // the braces close around the address as it arrives
       const want = 1 - out(cl(1 - c.top / H));
@@ -115,24 +160,26 @@
       mail.style.setProperty('--gap', `${(held * W * 0.3).toFixed(1)}px`);
     }
     if (field) {
-      const inset = (e, d) => { const q = e.getBoundingClientRect(); return new DOMRect(q.left + d, q.top + d, q.width - 2 * d, q.height - 2 * d); };
-      field.quiet([inset(heroText, 40), names || new DOMRect(-9999, -9999, 0, 0), inset(contactText, 40), inset(logo, 12), inset(footer, 6)]);
+      outline(band);
       field.draw(dt);
     }
-    tabs.go(activeTab());
-    tabs.frame(now);
+    const active = activeTab();
+    if (active !== tab) {
+      links[tab].removeAttribute('aria-current'); links[active].setAttribute('aria-current', 'true');
+      nav.style.setProperty('--tab', tab = active);      // style.css slides the pill there
+    }
   }
 
-  addEventListener('resize', () => { measure(); if (still) update(performance.now() / 1000, 0); });
+  addEventListener('resize', () => { measure(); if (still) update(0); });
   if (still) {                                           // reduced motion: draw only when something changes
-    const once = () => update(performance.now() / 1000, 0);
+    const once = () => update(0);
     addEventListener('scroll', once, { passive: true });
     return once();
   }
 
   /* ---- startup: "{ brace }" types itself, then its braces fly out to hold the headline ---- */
   const G = $$('#mark path'), box = G.map(p => p.getBBox()), caret = $('#caret');
-  const [openB, closeB] = $$('h1 .brace'), words = $$('h1 .w'), soft = $$('.hero p, .hero .btn, .logo'), shell = $$('main, .logo, .tabs');
+  const [openB, closeB] = $$('h1 .brace'), headline = $$('h1 .w'), soft = $$('.hero p, .hero .btn, .logo'), shell = $$('main, .logo, .tabs');
   const LX = 6.1, LW = 25.8, RX = 347, KEYS = [0.8, 0.93, 1.04, 1.18, 1.3], OPEN = 1.9, END = 3.1;
   let t0 = null, booted = false;
   const endOf = i => (i ? box[i - 1].x + box[i - 1].width + 3 : LX + LW + 9);
@@ -155,7 +202,7 @@
       el.style.transform = `translate(${tx * u}px,${ty * u}px) scale(${mix(1, 95.8 * k / r.height, u)})`;
       el.style.opacity = op;
     });
-    words.forEach((w, i) => {
+    headline.forEach((w, i) => {
       const u = out(P(t, OPEN + 0.62 + i * 0.04, OPEN + 1.1 + i * 0.04));
       w.style.opacity = u; w.style.transform = `translateY(${(1 - u) * 0.35}em)`;
     });
@@ -164,7 +211,7 @@
     if (t < END) return;
     root.classList.remove('intro', 'run');
     shell.forEach(e => (e.inert = false));
-    [openB, closeB, ...words, ...soft].forEach(e => e.removeAttribute('style'));
+    [openB, closeB, ...headline, ...soft].forEach(e => e.removeAttribute('style'));
     $('#mark').remove();
     t0 = null;
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
@@ -184,7 +231,7 @@
       startup(now - t0);
       running = root.classList.contains('intro');
     }
-    if (!running || booted) update(now, dt);
+    if (!running || booted) update(dt);
     requestAnimationFrame(frame);
   });
 })();

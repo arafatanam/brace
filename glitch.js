@@ -1,5 +1,5 @@
 /* Letter field. Adapted to plain JS from LetterGlitch by React Bits (https://reactbits.dev).
-   Added for Brace: shapes() lights the letters up as a picture, quiet() clears them behind text. */
+   Added for Brace: shapes() lights the letters up as a picture, quiet() blurs them away around text. */
 function createField(canvas, still) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false });
   if (!gl) return null;
@@ -10,29 +10,36 @@ function createField(canvas, still) {
   void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.-1.,0.,1.);}`;
   const FS = `#version 300 es
   precision highp float;precision highp int;
-  uniform sampler2D uAtlas,uState,uShape;
+  uniform sampler2D uAtlas,uState,uShape,uText;
   uniform ivec2 uCell,uGrid;uniform int uColumns;
   uniform vec2 uRes,uOrigin,uPointer;
-  uniform vec4 uQuiet[5];            // centre x, y and half width, height of each text block
-  uniform float uRadius,uPresence,uTime,uSoft,uFlow;
+  uniform float uBlur,uRadius,uPresence,uTime,uFlow;
   out vec4 o;
   const vec3 SNOW=vec3(.949,.949,.957),WINE=vec3(.639,.22,.298),DEEP=vec3(.427,.122,.173);
   float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
   float noise(vec2 p){vec2 i=floor(p),f=fract(p),w=f*f*(3.-2.*f);
     return mix(mix(hash(i),hash(i+vec2(1,0)),w.x),mix(hash(i+vec2(0,1)),hash(i+1.),w.x),w.y);}
+  float inkAt(ivec2 q){
+    ivec2 cell=q/uCell;
+    if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(cell,uGrid)))return 0.;
+    int g=int(texelFetch(uState,cell,0).r*255.+.5);
+    return texelFetch(uAtlas,ivec2(g%uColumns,g/uColumns)*uCell+(q-cell*uCell),0).a;}
   void main(){
     ivec2 q=ivec2(floor(vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y)-uOrigin)),cell=q/uCell;
     o=vec4(0.);
     if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(cell,uGrid)))return;
     vec4 s=texelFetch(uState,cell,0);
-    int g=int(s.r*255.+.5);
-    float ink=texelFetch(uAtlas,ivec2(g%uColumns,g/uColumns)*uCell+(q-cell*uCell),0).a;
     vec2 shape=texelFetch(uShape,cell,0).rg;
     float seed=hash(vec2(cell)+17.),lit=smoothstep(.12+seed*.3,.3+seed*.3,max(shape.r,shape.g));
+    float near=texture(uText,vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y)/uRes).a;
+    float ink=inkAt(q),blur=smoothstep(.02,.4,near)*(1.-lit)*uBlur;
+    if(blur>.5){                     // two rings of taps: letters go out of focus towards the text
+      for(int i=0;i<12;i++){float t=float(i)*2.39996;ink+=inkAt(q+ivec2(round(vec2(cos(t),sin(t))*blur*(i%2==0?1.:.5))));}
+      ink/=13.;
+    }
     if(ink<=0.&&lit<=0.)return;
     vec2 c=vec2(cell*uCell)+vec2(uCell)*.5+uOrigin;
-    float clear=1.;
-    for(int i=0;i<5;i++)clear*=smoothstep(0.,1.,length(max(abs(c-uQuiet[i].xy)-uQuiet[i].zw,0.))/uSoft);
+    float clear=1.-smoothstep(.1,.7,near);
     float rest=s.g*${BASE}*(.8+.2*sin(uTime*(.5+1.2*seed)+seed*40.));
     vec2 p=c/uFlow;
     float n=.65*noise(p+uTime*vec2(.05,.03))+.35*noise(p*2.03-uTime*vec2(.04,-.06));
@@ -60,24 +67,25 @@ function createField(canvas, still) {
   gl.useProgram(prog);
   gl.bindVertexArray(gl.createVertexArray());
   const u = n => gl.getUniformLocation(prog, n);
-  const U = Object.fromEntries(['uAtlas', 'uState', 'uShape', 'uCell', 'uGrid', 'uColumns', 'uRes', 'uOrigin', 'uPointer', 'uQuiet', 'uRadius', 'uPresence', 'uTime', 'uSoft', 'uFlow'].map(n => [n, u(n)]));
-  const tex = unit => {
+  const U = Object.fromEntries(['uAtlas', 'uState', 'uShape', 'uCell', 'uGrid', 'uColumns', 'uRes', 'uOrigin', 'uPointer', 'uText', 'uBlur', 'uRadius', 'uPresence', 'uTime', 'uFlow'].map(n => [n, u(n)]));
+  const tex = (unit, filter = gl.NEAREST) => {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   };
-  [0, 1, 2].forEach(tex);
-  gl.uniform1i(U.uAtlas, 0); gl.uniform1i(U.uState, 1); gl.uniform1i(U.uShape, 2);
+  tex(0); tex(1); tex(2); tex(3, gl.LINEAR);
+  gl.uniform1i(U.uAtlas, 0); gl.uniform1i(U.uState, 1); gl.uniform1i(U.uShape, 2); gl.uniform1i(U.uText, 3);
 
   const atlas = document.createElement('canvas'), ac = atlas.getContext('2d');
   const mask = document.createElement('canvas'), mc = mask.getContext('2d', { willReadFrequently: true });
+  const text = document.createElement('canvas'), tc = text.getContext('2d', { willReadFrequently: true });
   const glyphs = [...new Set(CHARS)], pool = CHARS.map(c => glyphs.indexOf(c));
   const rnd = n => (Math.random() * n) | 0, glyph = () => pool[rnd(pool.length)];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   let ratio = 1, cw = 1, ch = 1, cols = 0, rows = 0, ox = 0, oy = 0, columns = 1, count = 0;
   let data, luck, level, born, heat, peak, hold, fade, wait, delay, slot, active, activeCount = 0;
-  let clock = 0, time = 0, booting = false, restCarry = 0, glitchCarry = 0, cursorCarry = 0, maskKey = '';
-  const walkers = [], quietData = new Float32Array(20);
+  let clock = 0, time = 0, booting = false, restCarry = 0, glitchCarry = 0, cursorCarry = 0, maskKey = '', textKey = '';
+  const walkers = [];
   const ptr = { x: 0, y: 0, sx: 0, sy: 0, inside: false, presence: 0, stir: 0 };
 
   const restOf = (i, k) => (luck[i] < DENSITY ? Math.round(level[i] * 255 * k) : 0);
@@ -130,6 +138,7 @@ function createField(canvas, still) {
     }
     if (booting) boot();
     mask.width = cols; mask.height = rows; maskKey = '';
+    text.width = Math.ceil(canvas.clientWidth / 4); text.height = Math.ceil(canvas.clientHeight / 4); textKey = '';
     gl.activeTexture(gl.TEXTURE1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
     shapes('none', () => {});
@@ -155,9 +164,17 @@ function createField(canvas, still) {
     gl.activeTexture(gl.TEXTURE2);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mask);
   }
-  // text blocks as DOMRects; up to five
-  function quiet(rects) {
-    rects.forEach((r, i) => quietData.set([(r.left + r.width / 2) * ratio, (r.top + r.height / 2) * ratio, r.width / 2 * ratio, r.height / 2 * ratio], i * 4));
+  // paint(ctx) draws the text itself in CSS px, at quarter size; its soft shadow is the halo the letters fade into
+  function quiet(key, paint) {
+    if (key === textKey) return;
+    textKey = key;
+    tc.setTransform(1, 0, 0, 1, 0, 0);
+    tc.clearRect(0, 0, text.width, text.height);
+    tc.setTransform(text.width / canvas.clientWidth, 0, 0, text.height / canvas.clientHeight, 0, 0);
+    tc.fillStyle = tc.strokeStyle = tc.shadowColor = '#fff'; tc.shadowBlur = 9; tc.lineJoin = 'round';
+    paint(tc);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, text);
   }
 
   function step(dt) {
@@ -230,8 +247,7 @@ function createField(canvas, still) {
     gl.uniform2i(U.uCell, cw, ch); gl.uniform2i(U.uGrid, cols, rows); gl.uniform1i(U.uColumns, columns);
     gl.uniform2f(U.uRes, canvas.width, canvas.height); gl.uniform2f(U.uOrigin, ox, oy);
     gl.uniform2f(U.uPointer, ptr.sx, ptr.sy); gl.uniform1f(U.uRadius, RADIUS * ratio); gl.uniform1f(U.uPresence, ptr.presence);
-    gl.uniform1f(U.uTime, time); gl.uniform1f(U.uSoft, 90 * ratio); gl.uniform1f(U.uFlow, Math.max(canvas.width, canvas.height) * 0.32);
-    gl.uniform4fv(U.uQuiet, quietData);
+    gl.uniform1f(U.uTime, time); gl.uniform1f(U.uBlur, 5 * ratio); gl.uniform1f(U.uFlow, Math.max(canvas.width, canvas.height) * 0.32);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
